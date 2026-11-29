@@ -135,6 +135,7 @@ let commands: [Entry] = [
   Entry(keyword: "sleep", item: Item(title: "Sleep", subtitle: "Put the Mac to sleep", icon: { symbol("moon") }, open: { run("/usr/bin/pmset", "sleepnow") })),
   Entry(keyword: "restart", item: Item(title: "Restart", subtitle: "Restart the Mac", icon: { symbol("arrow.clockwise") }, open: { systemEvents("restart") })),
   Entry(keyword: "shutdown", item: Item(title: "Shut Down", subtitle: "Power off the Mac", icon: { symbol("power") }, open: { systemEvents("shut down") })),
+  Entry(keyword: "emptytrash", item: Item(title: "Empty Trash", subtitle: "Empty the bin", icon: { symbol("trash") }, open: { run("/usr/bin/osascript", "-e", "tell application \"Finder\" to empty trash") })),
   Entry(keyword: "logout", item: Item(title: "Log Out", subtitle: "Log out of this session", icon: { symbol("rectangle.portrait.and.arrow.right") }, open: { systemEvents("log out") })),
 ]
 
@@ -159,15 +160,42 @@ func loadApps() -> [Entry] {
   }
 }
 
+// System Settings panes, opened by bundle id like Alfred does. Scanned once (~0.4s) at launch.
+let settingsDir = "/System/Library/ExtensionKit/Extensions"
+let settingsNames = ["com.apple.Battery-Settings.extension": "Battery", "com.apple.HeadphoneSettings": "Headphones"]
+
+func loadSettingsPanes() -> [Entry] {
+  ((try? FileManager.default.contentsOfDirectory(atPath: settingsDir)) ?? []).compactMap { file in
+    guard let bundle = Bundle(path: "\(settingsDir)/\(file)"), let id = bundle.bundleIdentifier,
+      let attrs = bundle.infoDictionary?["EXAppExtensionAttributes"] as? [String: Any],
+      attrs["EXExtensionPointIdentifier"] as? String == "com.apple.Settings.extension.ui",
+      (attrs["SettingsExtensionAttributes"] as? [String: Any])?["allowsXAppleSystemPreferencesURLScheme"] as? Bool == true,
+      let name = settingsNames[id] ?? bundle.localizedInfoDictionary?["CFBundleDisplayName"] as? String
+        ?? bundle.infoDictionary?["CFBundleDisplayName"] as? String,
+      let url = URL(string: "x-apple.systempreferences:\(id)")
+    else { return nil }
+    return Entry(keyword: name, item: Item(
+      title: name, subtitle: "System Settings", icon: { NSWorkspace.shared.icon(forFile: "\(settingsDir)/\(file)") },
+      open: { NSWorkspace.shared.open(url) }))
+  }
+}
+
+let settingsPanes = loadSettingsPanes()
+
 let maxResults = 9
 
+// Lowercase, punctuation dropped: "Wi‑Fi" and "wi-fi" both become "wifi".
+func normalize(_ s: String) -> String {
+  s.lowercased().filter { $0.isLetter || $0.isNumber || $0 == " " }.trimmingCharacters(in: .whitespaces)
+}
+
 func match(_ query: String, _ entries: [Entry]) -> [Item] {
-  let q = query.lowercased().trimmingCharacters(in: .whitespaces)
+  let q = normalize(query)
   guard !q.isEmpty else { return [] }
   return entries.compactMap { e -> (Int, Entry)? in
-    let k = e.keyword.lowercased(), t = e.item.title.lowercased()
+    let k = normalize(e.keyword), t = normalize(e.item.title)
     if k.hasPrefix(q) { return (0, e) }
-    if t.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).contains(where: { $0.hasPrefix(q) }) { return (1, e) }
+    if t.split(separator: " ").contains(where: { $0.hasPrefix(q) }) { return (1, e) }
     if k.contains(q) || t.contains(q) || e.item.subtitle.lowercased().contains(q) { return (2, e) }
     return nil
   }
@@ -344,7 +372,7 @@ final class Launcher: NSObject {
   func toggle() { panel.isVisible ? hide() : show() }
 
   func show() {
-    entries = loadBookmarks() + commands + loadApps()
+    entries = loadBookmarks() + commands + settingsPanes + loadApps()
     field.stringValue = ""
     let screen = NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? NSScreen.main!
     top = screen.frame.maxY - screen.frame.height * 0.2
@@ -480,7 +508,9 @@ if CommandLine.arguments.contains("--check") {
   precondition(m == ["Open Linear", "Linear stuff"], "\(m)")
   precondition(match("code", [e("Visual Studio Code", "Visual Studio Code"), e("x", "Xcodes")]).map(\.title) == ["Visual Studio Code", "Xcodes"])
   precondition(loadApps().contains { $0.keyword == "Finder" })
+  precondition(["Displays", "Appearance", "Sound", "Battery", "Wi‑Fi"].allSatisfy { n in settingsPanes.contains { $0.keyword == n } }, "\(settingsPanes.map(\.keyword))")
   precondition(match(" ", [e("a", "A")]).isEmpty)
+  precondition(match("wifi", [e("Wi‑Fi", "Wi‑Fi")]).count == 1 && match("wi-fi", [e("Wi‑Fi", "Wi‑Fi")]).count == 1)
   precondition(isNoise("/u/dev/x/node_modules/y") && isNoise("/u/.cache/y") && !isNoise("/u/dev/hop"))
   let now = Date()
   let hits = [Hit(path: "/u/x-res", used: now), Hit(path: "/u/a/b/res2", used: nil), Hit(path: "/u/res", used: nil), Hit(path: "/u/a/res3", used: now)]
