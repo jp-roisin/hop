@@ -79,6 +79,7 @@ struct Item {
   let icon: () -> NSImage
   let open: () -> Void
   var reveal: (() -> Void)? = nil
+  var id: String { "\(title)\n\(subtitle)" }
 }
 
 struct Entry {
@@ -189,7 +190,11 @@ func normalize(_ s: String) -> String {
   s.lowercased().filter { $0.isLetter || $0.isNumber || $0 == " " }.trimmingCharacters(in: .whitespaces)
 }
 
-func match(_ query: String, _ entries: [Entry]) -> [Item] {
+// Last item opened for each query, so picking "System Settings" for "sys" puts it first next time.
+let picksKey = "picks"
+func loadPicks() -> [String: String] { UserDefaults.standard.dictionary(forKey: picksKey) as? [String: String] ?? [:] }
+
+func match(_ query: String, _ entries: [Entry], picks: [String: String] = [:]) -> [Item] {
   let q = normalize(query)
   guard !q.isEmpty else { return [] }
   return entries.compactMap { e -> (Int, Entry)? in
@@ -199,6 +204,7 @@ func match(_ query: String, _ entries: [Entry]) -> [Item] {
     if k.contains(q) || t.contains(q) || e.item.subtitle.lowercased().contains(q) { return (2, e) }
     return nil
   }
+  .map { (picks[q] == $0.1.item.id ? -1 : $0.0, $0.1) }
   .sorted { ($0.0, normalize($0.1.keyword)) < ($1.0, normalize($1.1.keyword)) }
   .prefix(maxResults).map(\.1.item)
 }
@@ -376,7 +382,7 @@ final class Launcher: NSObject {
     generation += 1
     placeholder.isHidden = !field.stringValue.isEmpty
     let text = field.stringValue
-    guard text.hasPrefix(" ") else { return render(match(text, entries)) }
+    guard text.hasPrefix(" ") else { return render(match(text, entries, picks: loadPicks())) }
     let gen = generation
     DispatchQueue.global(qos: .userInitiated).async {
       let hits = searchFiles(String(text.dropFirst()))
@@ -446,6 +452,9 @@ final class Launcher: NSObject {
   func open(_ i: Int, reveal: Bool) {
     guard items.indices.contains(i) else { return }
     let item = items[i]
+    if !field.stringValue.hasPrefix(" ") {
+      UserDefaults.standard.set(loadPicks().merging([normalize(field.stringValue): item.id]) { $1 }, forKey: picksKey)
+    }
     hide()
     (reveal ? item.reveal : nil)?() ?? item.open()
   }
@@ -495,6 +504,8 @@ if CommandLine.arguments.contains("--check") {
   precondition(loadApps().contains { $0.keyword == "Finder" })
   precondition(["Displays", "Appearance", "Sound", "Battery", "Wi‑Fi"].allSatisfy { n in settingsPanes.contains { $0.keyword == n } }, "\(settingsPanes.map(\.keyword))")
   precondition(match(" ", [e("a", "A")]).isEmpty)
+  let sys = [e("sysdiag", "Sysdiag"), e("System Settings", "System Settings")]
+  precondition(match("sys", sys, picks: ["sys": sys[1].item.id]).map(\.title) == ["System Settings", "Sysdiag"] && match("sys", sys).first?.title == "Sysdiag")
   precondition(match("s", [e("Safari", "Safari"), e("sleep", "Sleep")]).map(\.title) == ["Safari", "Sleep"])
   precondition(match("s", [e("Tsafari", "Signal"), e("sleep", "Sleep")]).map(\.title) == ["Sleep", "Signal"])
   precondition(match("wifi", [e("Wi‑Fi", "Wi‑Fi")]).count == 1 && match("wi-fi", [e("Wi‑Fi", "Wi‑Fi")]).count == 1)
