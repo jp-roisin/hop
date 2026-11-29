@@ -199,7 +199,7 @@ func match(_ query: String, _ entries: [Entry]) -> [Item] {
     if k.contains(q) || t.contains(q) || e.item.subtitle.lowercased().contains(q) { return (2, e) }
     return nil
   }
-  .sorted { ($0.0, $0.1.keyword) < ($1.0, $1.1.keyword) }
+  .sorted { ($0.0, normalize($0.1.keyword)) < ($1.0, normalize($1.1.keyword)) }
   .prefix(maxResults).map(\.1.item)
 }
 
@@ -287,7 +287,7 @@ final class Panel: NSPanel {
 }
 
 final class Launcher: NSObject {
-  let width: CGFloat = 640
+  let width: CGFloat = 560
   let panel = Panel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
   let field = NSTextField()
 
@@ -317,12 +317,12 @@ final class Launcher: NSObject {
     field.isBordered = false
     field.drawsBackground = false
     field.focusRingType = .none
-    field.font = Theme.font(16)
+    field.font = Theme.font(18)
     field.textColor = Theme.fg
     field.cell?.usesSingleLineMode = true
     // Placeholder is drawn by the cell without the font's leading, typed text by the field
     // editor with it; JetBrains Mono's large leading would leave the placeholder sitting high.
-    let font = Theme.font(16)
+    let font = Theme.font(18)
     let leading = NSLayoutManager().defaultLineHeight(for: font) - (font.ascender - font.descender)
     (field.cell as! SearchCell).hint = NSAttributedString(
       string: "Search",
@@ -338,7 +338,7 @@ final class Launcher: NSObject {
     inputRow.translatesAutoresizingMaskIntoConstraints = false
     input.addSubview(inputRow)
     NSLayoutConstraint.activate([
-      input.heightAnchor.constraint(equalToConstant: 44),
+      input.heightAnchor.constraint(equalToConstant: 50),
       inputRow.leadingAnchor.constraint(equalTo: input.leadingAnchor),
       inputRow.trailingAnchor.constraint(equalTo: input.trailingAnchor),
       inputRow.centerYAnchor.constraint(equalTo: input.centerYAnchor),
@@ -429,16 +429,16 @@ final class Launcher: NSObject {
     let icon = NSImageView(image: item.icon())
     icon.contentTintColor = Theme.accent
     icon.imageScaling = .scaleProportionallyUpOrDown
-    NSLayoutConstraint.activate([icon.widthAnchor.constraint(equalToConstant: 26), icon.heightAnchor.constraint(equalToConstant: 26)])
-    let text = NSStackView(views: [label(item.title, Theme.font(14, weight: 6), Theme.fg), label(item.subtitle, Theme.font(11), Theme.dim)])
+    NSLayoutConstraint.activate([icon.widthAnchor.constraint(equalToConstant: 32), icon.heightAnchor.constraint(equalToConstant: 32)])
+    let text = NSStackView(views: [label(item.title, Theme.font(15, weight: 6), Theme.fg), label(item.subtitle, Theme.font(12), Theme.dim)])
     text.orientation = .vertical
     text.alignment = .leading
     text.spacing = 2
-    let hint = label("⌘\(index + 1)", Theme.font(12), Theme.dim)
+    let hint = label("⌘\(index + 1)", Theme.font(13), Theme.dim)
     hint.setContentCompressionResistancePriority(.required, for: .horizontal)
     let stack = NSStackView(views: [icon, text, NSView(), hint])
     stack.spacing = 12
-    stack.edgeInsets = NSEdgeInsets(top: 8, left: 10, bottom: 8, right: 12)
+    stack.edgeInsets = NSEdgeInsets(top: 10, left: 10, bottom: 10, right: 12)
     stack.translatesAutoresizingMaskIntoConstraints = false
     let box = Box(radius: 6)
     box.addSubview(stack)
@@ -510,6 +510,8 @@ if CommandLine.arguments.contains("--check") {
   precondition(loadApps().contains { $0.keyword == "Finder" })
   precondition(["Displays", "Appearance", "Sound", "Battery", "Wi‑Fi"].allSatisfy { n in settingsPanes.contains { $0.keyword == n } }, "\(settingsPanes.map(\.keyword))")
   precondition(match(" ", [e("a", "A")]).isEmpty)
+  precondition(match("s", [e("Safari", "Safari"), e("sleep", "Sleep")]).map(\.title) == ["Safari", "Sleep"])
+  precondition(match("s", [e("Tsafari", "Signal"), e("sleep", "Sleep")]).map(\.title) == ["Sleep", "Signal"])
   precondition(match("wifi", [e("Wi‑Fi", "Wi‑Fi")]).count == 1 && match("wi-fi", [e("Wi‑Fi", "Wi‑Fi")]).count == 1)
   precondition(isNoise("/u/dev/x/node_modules/y") && isNoise("/u/.cache/y") && !isNoise("/u/dev/hop"))
   let now = Date()
