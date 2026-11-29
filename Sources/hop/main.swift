@@ -76,7 +76,7 @@ func symbol(_ name: String) -> NSImage {
 struct Item {
   let title: String
   let subtitle: String
-  let icon: NSImage
+  let icon: () -> NSImage
   let open: () -> Void
   var reveal: (() -> Void)? = nil
 }
@@ -93,13 +93,14 @@ struct Bookmark: Decodable {
 }
 
 let bookmarksPath = NSHomeDirectory() + "/.config/hop/bookmarks.json"
+let iconsDir = NSHomeDirectory() + "/.config/hop/icons"
 
 func loadBookmarks() -> [Entry] {
   do {
     let bookmarks = try JSONDecoder().decode([Bookmark].self, from: Data(contentsOf: URL(fileURLWithPath: bookmarksPath)))
     return bookmarks.compactMap { b in
       guard let url = URL(string: b.url) else { return nil }
-      return Entry(keyword: b.keyword, item: Item(title: b.title, subtitle: "\(b.keyword) · \(b.url)", icon: symbol("globe"), open: { NSWorkspace.shared.open(url) }))
+      return Entry(keyword: b.keyword, item: Item(title: b.title, subtitle: "\(b.keyword) · \(b.url)", icon: { NSImage(contentsOfFile: "\(iconsDir)/\(b.keyword).png") ?? symbol("globe") }, open: { NSWorkspace.shared.open(url) }))
     }
   } catch {
     FileHandle.standardError.write("hop: \(bookmarksPath): \(error)\n".data(using: .utf8)!)
@@ -130,12 +131,33 @@ func systemEvents(_ verb: String) {
 }
 
 let commands: [Entry] = [
-  Entry(keyword: "lock", item: Item(title: "Lock", subtitle: "Lock the screen", icon: symbol("lock"), open: lockScreen)),
-  Entry(keyword: "sleep", item: Item(title: "Sleep", subtitle: "Put the Mac to sleep", icon: symbol("moon"), open: { run("/usr/bin/pmset", "sleepnow") })),
-  Entry(keyword: "restart", item: Item(title: "Restart", subtitle: "Restart the Mac", icon: symbol("arrow.clockwise"), open: { systemEvents("restart") })),
-  Entry(keyword: "shutdown", item: Item(title: "Shut Down", subtitle: "Power off the Mac", icon: symbol("power"), open: { systemEvents("shut down") })),
-  Entry(keyword: "logout", item: Item(title: "Log Out", subtitle: "Log out of this session", icon: symbol("rectangle.portrait.and.arrow.right"), open: { systemEvents("log out") })),
+  Entry(keyword: "lock", item: Item(title: "Lock", subtitle: "Lock the screen", icon: { symbol("lock") }, open: lockScreen)),
+  Entry(keyword: "sleep", item: Item(title: "Sleep", subtitle: "Put the Mac to sleep", icon: { symbol("moon") }, open: { run("/usr/bin/pmset", "sleepnow") })),
+  Entry(keyword: "restart", item: Item(title: "Restart", subtitle: "Restart the Mac", icon: { symbol("arrow.clockwise") }, open: { systemEvents("restart") })),
+  Entry(keyword: "shutdown", item: Item(title: "Shut Down", subtitle: "Power off the Mac", icon: { symbol("power") }, open: { systemEvents("shut down") })),
+  Entry(keyword: "logout", item: Item(title: "Log Out", subtitle: "Log out of this session", icon: { symbol("rectangle.portrait.and.arrow.right") }, open: { systemEvents("log out") })),
 ]
+
+let appDirs = [
+  "/Applications", "/Applications/Utilities", "/Applications/Nix Apps",
+  "/System/Applications", "/System/Applications/Utilities", "/System/Library/CoreServices/Applications",
+  NSHomeDirectory() + "/Applications", NSHomeDirectory() + "/Applications/Home Manager Apps",
+]
+
+func loadApps() -> [Entry] {
+  let paths = appDirs.flatMap { dir in
+    ((try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []).filter { $0.hasSuffix(".app") }.map { "\(dir)/\($0)" }
+  } + ["/System/Library/CoreServices/Finder.app"]
+  return paths.map { path in
+    let url = URL(fileURLWithPath: path)
+    let name = url.deletingPathExtension().lastPathComponent
+    let item = Item(
+      title: name, subtitle: path.replacingOccurrences(of: NSHomeDirectory(), with: "~"), icon: { NSWorkspace.shared.icon(forFile: path) },
+      open: { NSWorkspace.shared.openApplication(at: url, configuration: .init()) },
+      reveal: { NSWorkspace.shared.activateFileViewerSelecting([url]) })
+    return Entry(keyword: name, item: item)
+  }
+}
 
 let maxResults = 9
 
@@ -145,7 +167,7 @@ func match(_ query: String, _ entries: [Entry]) -> [Item] {
   return entries.compactMap { e -> (Int, Entry)? in
     let k = e.keyword.lowercased(), t = e.item.title.lowercased()
     if k.hasPrefix(q) { return (0, e) }
-    if t.hasPrefix(q) { return (1, e) }
+    if t.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).contains(where: { $0.hasPrefix(q) }) { return (1, e) }
     if k.contains(q) || t.contains(q) || e.item.subtitle.lowercased().contains(q) { return (2, e) }
     return nil
   }
@@ -191,19 +213,41 @@ func searchFiles(_ text: String) -> [Hit] {
     guard let path = MDItemCopyAttribute(item, kMDItemPath) as? String else { return nil }
     return Hit(path: path, used: MDItemCopyAttribute(item, kMDItemLastUsedDate) as? Date)
   }
-  return Array(rank(hits, prefix: words[0]).prefix(maxResults))
+  // Spotlight hides TCC-protected folders (~/Downloads, ~/Documents, ~/Desktop) from apps
+  // without Full Disk Access, so also match the folders in ~ by name.
+  let known = Set(hits.map(\.path))
+  let home = ((try? FileManager.default.contentsOfDirectory(atPath: NSHomeDirectory())) ?? [])
+    .filter { $0.lowercased().hasPrefix(words[0].lowercased()) }
+    .map { NSHomeDirectory() + "/" + $0 }
+    .filter { !known.contains($0) }
+    .map { Hit(path: $0, used: nil) }
+  return Array(rank(hits + home, prefix: words[0]).prefix(maxResults))
 }
 
 func fileItem(_ hit: Hit) -> Item {
   let url = URL(fileURLWithPath: hit.path)
   let dir = url.deletingLastPathComponent().path.replacingOccurrences(of: NSHomeDirectory(), with: "~")
   return Item(
-    title: url.lastPathComponent, subtitle: dir, icon: NSWorkspace.shared.icon(forFile: hit.path),
+    title: url.lastPathComponent, subtitle: dir, icon: { NSWorkspace.shared.icon(forFile: hit.path) },
     open: { NSWorkspace.shared.open(url) },
     reveal: { NSWorkspace.shared.activateFileViewerSelecting([url]) })
 }
 
 // MARK: - Window
+
+// The field editor draws AppKit's placeholder a few points above where it draws typed text
+// (JetBrains Mono's tall ascender), so keep the placeholder out of AppKit and draw it here,
+// at the editor's text origin.
+final class SearchCell: NSTextFieldCell {
+  var hint: NSAttributedString?
+
+  override func drawInterior(withFrame frame: NSRect, in view: NSView) {
+    guard let placeholder = hint, let editor = (view as? NSTextField)?.currentEditor() as? NSTextView, editor.string.isEmpty,
+      let origin = editor.layoutManager?.boundingRect(forGlyphRange: NSRange(location: 0, length: 0), in: editor.textContainer!).origin
+    else { return super.drawInterior(withFrame: frame, in: view) }
+    placeholder.draw(at: editor.convert(NSPoint(x: origin.x + editor.textContainerOrigin.x, y: origin.y + editor.textContainerOrigin.y), to: view))
+  }
+}
 
 final class Panel: NSPanel {
   var onKey: ((NSEvent) -> Bool)?
@@ -218,6 +262,12 @@ final class Launcher: NSObject {
   let width: CGFloat = 640
   let panel = Panel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
   let field = NSTextField()
+
+  override init() {
+    field.cell = SearchCell()
+    super.init()
+    setup()
+  }
   let list = NSStackView()
   var entries: [Entry] = []
   var items: [Item] = []
@@ -226,8 +276,7 @@ final class Launcher: NSObject {
   var generation = 0
   var top: CGFloat = 0
 
-  override init() {
-    super.init()
+  func setup() {
     panel.isOpaque = false
     panel.backgroundColor = .clear
     panel.hasShadow = true
@@ -236,15 +285,20 @@ final class Launcher: NSObject {
     panel.hidesOnDeactivate = false
     panel.onKey = { [unowned self] in self.key($0) }
 
+    field.isEditable = true
     field.isBordered = false
     field.drawsBackground = false
     field.focusRingType = .none
     field.font = Theme.font(16)
     field.textColor = Theme.fg
     field.cell?.usesSingleLineMode = true
-    field.placeholderAttributedString = NSAttributedString(
-      string: "bookmarks, lock, sleep… or ␣ to search files",
-      attributes: [.font: Theme.font(16), .foregroundColor: Theme.dim])
+    // Placeholder is drawn by the cell without the font's leading, typed text by the field
+    // editor with it; JetBrains Mono's large leading would leave the placeholder sitting high.
+    let font = Theme.font(16)
+    let leading = NSLayoutManager().defaultLineHeight(for: font) - (font.ascender - font.descender)
+    (field.cell as! SearchCell).hint = NSAttributedString(
+      string: "Search",
+      attributes: [.font: font, .foregroundColor: Theme.dim, .baselineOffset: -leading])
 
     let glass = NSImageView(image: symbol("magnifyingglass"))
     glass.contentTintColor = Theme.dim
@@ -290,7 +344,7 @@ final class Launcher: NSObject {
   func toggle() { panel.isVisible ? hide() : show() }
 
   func show() {
-    entries = loadBookmarks() + commands
+    entries = loadBookmarks() + commands + loadApps()
     field.stringValue = ""
     let screen = NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? NSScreen.main!
     top = screen.frame.maxY - screen.frame.height * 0.2
@@ -307,6 +361,7 @@ final class Launcher: NSObject {
 
   func update() {
     generation += 1
+    field.needsDisplay = true // show/hide the placeholder
     let text = field.stringValue
     guard text.hasPrefix(" ") else { return render(match(text, entries)) }
     let gen = generation
@@ -343,7 +398,7 @@ final class Launcher: NSObject {
   }
 
   func row(_ item: Item, _ index: Int) -> Box {
-    let icon = NSImageView(image: item.icon)
+    let icon = NSImageView(image: item.icon())
     icon.contentTintColor = Theme.accent
     icon.imageScaling = .scaleProportionallyUpOrDown
     NSLayoutConstraint.activate([icon.widthAnchor.constraint(equalToConstant: 26), icon.heightAnchor.constraint(equalToConstant: 26)])
@@ -351,7 +406,7 @@ final class Launcher: NSObject {
     text.orientation = .vertical
     text.alignment = .leading
     text.spacing = 2
-    let hint = label("⌃\(index + 1)", Theme.font(12), Theme.dim)
+    let hint = label("⌘\(index + 1)", Theme.font(12), Theme.dim)
     hint.setContentCompressionResistancePriority(.required, for: .horizontal)
     let stack = NSStackView(views: [icon, text, NSView(), hint])
     stack.spacing = 12
@@ -382,7 +437,7 @@ final class Launcher: NSObject {
     (reveal ? item.reveal : nil)?() ?? item.open()
   }
 
-  // ↑↓ / ⌃P ⌃N move, ⏎ opens, ⌘⏎ reveals in Finder, ⌃1-9 opens directly, esc hides.
+  // ↑↓ / ⌃P ⌃N move, ⏎ opens, ⌘⏎ reveals in Finder, ⌘1-9 opens directly, esc hides.
   func key(_ e: NSEvent) -> Bool {
     let mods = e.modifierFlags.intersection(.deviceIndependentFlagsMask)
     let chars = e.charactersIgnoringModifiers ?? ""
@@ -394,7 +449,7 @@ final class Launcher: NSObject {
     case kVK_ANSI_P where mods == .control: select(selected - 1)
     case kVK_ANSI_N where mods == .control: select(selected + 1)
     default:
-      if mods == .control, let n = Int(chars), (1...9).contains(n) { open(n - 1, reveal: false); return true }
+      if mods == .command, let n = Int(chars), (1...9).contains(n) { open(n - 1, reveal: false); return true }
       // No main menu in an accessory app, so wire the editing shortcuts by hand.
       let edit: [String: Selector] = ["a": #selector(NSText.selectAll(_:)), "c": #selector(NSText.copy(_:)),
                                       "v": #selector(NSText.paste(_:)), "x": #selector(NSText.cut(_:)), "z": Selector(("undo:"))]
@@ -420,9 +475,11 @@ func registerHotKey() {
 // MARK: - Main
 
 if CommandLine.arguments.contains("--check") {
-  let e = { (k: String, t: String) in Entry(keyword: k, item: Item(title: t, subtitle: "", icon: NSImage(), open: {})) }
+  let e = { (k: String, t: String) in Entry(keyword: k, item: Item(title: t, subtitle: "", icon: { NSImage() }, open: {})) }
   let m = match("li", [e("ml", "Linear stuff"), e("linear", "Open Linear"), e("oll", "OLL")]).map(\.title)
   precondition(m == ["Open Linear", "Linear stuff"], "\(m)")
+  precondition(match("code", [e("Visual Studio Code", "Visual Studio Code"), e("x", "Xcodes")]).map(\.title) == ["Visual Studio Code", "Xcodes"])
+  precondition(loadApps().contains { $0.keyword == "Finder" })
   precondition(match(" ", [e("a", "A")]).isEmpty)
   precondition(isNoise("/u/dev/x/node_modules/y") && isNoise("/u/.cache/y") && !isNoise("/u/dev/hop"))
   let now = Date()
@@ -441,8 +498,7 @@ registerHotKey()
 if let i = CommandLine.arguments.firstIndex(of: "--show") {
   launcher.show()
   if CommandLine.arguments.indices.contains(i + 1) {
-    launcher.field.stringValue = CommandLine.arguments[i + 1]
-    launcher.update()
+    launcher.field.currentEditor()?.insertText(CommandLine.arguments[i + 1])
   }
 }
 if let path = ProcessInfo.processInfo.environment["HOP_SNAPSHOT"] {
