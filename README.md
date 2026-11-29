@@ -3,7 +3,10 @@
 A tiny ⌘Space launcher for macOS. One Swift file, no Xcode project, themed with
 [ayu](https://github.com/ayu-theme) mirage / light following the system appearance.
 
-<p align="center"><img src="docs/screenshot.png" width="560" alt="hop"></p>
+<p align="center">
+  <img src="docs/dark.png" width="49%" alt="hop, ayu mirage">
+  <img src="docs/light.png" width="49%" alt="hop, ayu light">
+</p>
 
 ## What it does
 
