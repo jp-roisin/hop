@@ -263,20 +263,6 @@ func fileItem(_ hit: Hit) -> Item {
 
 // MARK: - Window
 
-// The field editor draws AppKit's placeholder a few points above where it draws typed text
-// (JetBrains Mono's tall ascender), so keep the placeholder out of AppKit and draw it here,
-// at the editor's text origin.
-final class SearchCell: NSTextFieldCell {
-  var hint: NSAttributedString?
-
-  override func drawInterior(withFrame frame: NSRect, in view: NSView) {
-    guard let placeholder = hint, let editor = (view as? NSTextField)?.currentEditor() as? NSTextView, editor.string.isEmpty,
-      let origin = editor.layoutManager?.boundingRect(forGlyphRange: NSRange(location: 0, length: 0), in: editor.textContainer!).origin
-    else { return super.drawInterior(withFrame: frame, in: view) }
-    placeholder.draw(at: editor.convert(NSPoint(x: origin.x + editor.textContainerOrigin.x, y: origin.y + editor.textContainerOrigin.y), to: view))
-  }
-}
-
 final class Panel: NSPanel {
   var onKey: ((NSEvent) -> Bool)?
   override var canBecomeKey: Bool { true }
@@ -290,9 +276,11 @@ final class Launcher: NSObject {
   let width: CGFloat = 560
   let panel = Panel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
   let field = NSTextField()
+  // Our own placeholder: AppKit draws its placeholder a few points above typed text with this
+  // font, and custom cells break the field editor's layout. Hidden once there's text.
+  let placeholder = label("Search", Theme.font(18), Theme.dim)
 
   override init() {
-    field.cell = SearchCell()
     super.init()
     setup()
   }
@@ -313,21 +301,12 @@ final class Launcher: NSObject {
     panel.hidesOnDeactivate = false
     panel.onKey = { [unowned self] in self.key($0) }
 
-    field.isEditable = true
     field.isBordered = false
     field.drawsBackground = false
     field.focusRingType = .none
     field.font = Theme.font(18)
     field.textColor = Theme.fg
     field.cell?.usesSingleLineMode = true
-    // Placeholder is drawn by the cell without the font's leading, typed text by the field
-    // editor with it; JetBrains Mono's large leading would leave the placeholder sitting high.
-    let font = Theme.font(18)
-    let leading = NSLayoutManager().defaultLineHeight(for: font) - (font.ascender - font.descender)
-    (field.cell as! SearchCell).hint = NSAttributedString(
-      string: "Search",
-      attributes: [.font: font, .foregroundColor: Theme.dim, .baselineOffset: -leading])
-
     let glass = NSImageView(image: symbol("magnifyingglass"))
     glass.contentTintColor = Theme.dim
     let input = Box(stroke: Theme.accent, radius: 8)
@@ -342,6 +321,12 @@ final class Launcher: NSObject {
       inputRow.leadingAnchor.constraint(equalTo: input.leadingAnchor),
       inputRow.trailingAnchor.constraint(equalTo: input.trailingAnchor),
       inputRow.centerYAnchor.constraint(equalTo: input.centerYAnchor),
+    ])
+    placeholder.translatesAutoresizingMaskIntoConstraints = false
+    input.addSubview(placeholder)
+    NSLayoutConstraint.activate([
+      placeholder.leadingAnchor.constraint(equalTo: field.leadingAnchor),
+      placeholder.centerYAnchor.constraint(equalTo: field.centerYAnchor),
     ])
 
     list.orientation = .vertical
@@ -389,7 +374,7 @@ final class Launcher: NSObject {
 
   func update() {
     generation += 1
-    field.needsDisplay = true // show/hide the placeholder
+    placeholder.isHidden = !field.stringValue.isEmpty
     let text = field.stringValue
     guard text.hasPrefix(" ") else { return render(match(text, entries)) }
     let gen = generation
@@ -530,16 +515,23 @@ registerHotKey()
 if let i = CommandLine.arguments.firstIndex(of: "--show") {
   launcher.show()
   if CommandLine.arguments.indices.contains(i + 1) {
-    launcher.field.currentEditor()?.insertText(CommandLine.arguments[i + 1])
+    for (n, ch) in CommandLine.arguments[i + 1].enumerated() {
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.05 * Double(n + 1)) {
+        let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: launcher.panel.windowNumber,
+                                 context: nil, characters: String(ch), charactersIgnoringModifiers: String(ch), isARepeat: false, keyCode: 0)!
+        launcher.panel.sendEvent(e)
+      }
+    }
   }
 }
 if let path = ProcessInfo.processInfo.environment["HOP_SNAPSHOT"] {
+  // Capture the real on-screen window (own windows need no Screen Recording permission).
+  // CGWindowListCreateImage is unavailable in the macOS 15 SDK headers, so look it up.
+  typealias Capture = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
   DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-    let view = launcher.panel.contentView!
-    let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
-    let ctx = NSGraphicsContext(bitmapImageRep: rep)!
-    view.layer!.render(in: ctx.cgContext)
-    try! rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: path))
+    let capture = unsafeBitCast(dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImage"), to: Capture.self)
+    let image = capture(.null, 1 << 3 /* including window */, UInt32(launcher.panel.windowNumber), 1 << 0 /* ignore framing */)!.takeRetainedValue()
+    try! NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: path))
     exit(0)
   }
 }
