@@ -15,6 +15,7 @@ A tiny ⌘Space launcher for macOS. One Swift file, no Xcode project, themed wit
 - **System Settings** – `display`, `sound`, `wifi`, …
 - **Commands** – `lock`, `sleep`, `restart`, `shutdown`, `logout`, `empty trash`
 - **Files** – start with a space: ` resume`
+- **Math** – `(12+3)*4^2` shows the result, `⏎` copies it
 
 `↑↓` move · `⏎` open · `⌘⏎` reveal in Finder · `⌘1-9` open row · `esc` close
 

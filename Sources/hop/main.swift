@@ -1,6 +1,7 @@
 import AppKit
 import Carbon.HIToolbox
 import CoreServices
+import JavaScriptCore
 
 // hop: ⌘Space launcher. Bookmarks + system commands by keyword, files with a leading space.
 
@@ -267,6 +268,35 @@ func fileItem(_ hit: Hit) -> Item {
     reveal: { NSWorkspace.shared.activateFileViewerSelecting([url]) })
 }
 
+// MARK: - Calculator
+
+let js = JSContext()!
+let numberFormat: NumberFormatter = {
+  let f = NumberFormatter()
+  f.locale = Locale(identifier: "en_US_POSIX")
+  f.numberStyle = .decimal
+  f.usesGroupingSeparator = false
+  f.maximumFractionDigits = 10
+  return f
+}()
+
+// Only digits, operators and parens reach JS, so it can't do anything but math. ^ is power.
+// A leading space stays file search. Strict mode so "010" is an error instead of octal 8.
+func calc(_ text: String) -> String? {
+  let expr = text.replacingOccurrences(of: "^", with: "**")
+  guard !text.hasPrefix(" "), expr.allSatisfy({ "0123456789.+-*/%() ".contains($0) }), expr.contains(where: { "+-*/%".contains($0) }),
+    let v = js.evaluateScript("'use strict'; \(expr)")?.toDouble(), v.isFinite
+  else { return nil }
+  return numberFormat.string(from: v as NSNumber)
+}
+
+func calcItem(_ text: String, _ result: String) -> Item {
+  Item(title: result, subtitle: "\(text) · ⏎ to copy", icon: { symbol("equal.circle") }, open: {
+    NSPasteboard.general.clearContents()
+    NSPasteboard.general.setString(result, forType: .string)
+  })
+}
+
 // MARK: - Window
 
 final class Panel: NSPanel {
@@ -382,6 +412,7 @@ final class Launcher: NSObject {
     generation += 1
     placeholder.isHidden = !field.stringValue.isEmpty
     let text = field.stringValue
+    if let result = calc(text) { return render([calcItem(text, result)]) }
     guard text.hasPrefix(" ") else { return render(match(text, entries, picks: loadPicks())) }
     let gen = generation
     DispatchQueue.global(qos: .userInitiated).async {
@@ -514,6 +545,8 @@ if CommandLine.arguments.contains("--check") {
   let hits = [Hit(path: "/u/x-res", used: now), Hit(path: "/u/a/b/res2", used: nil), Hit(path: "/u/res", used: nil), Hit(path: "/u/a/res3", used: now)]
   let r = rank(hits, prefix: "Res").map(\.path)
   precondition(r == ["/u/a/res3", "/u/res", "/u/a/b/res2", "/u/x-res"], "\(r)")
+  precondition(calc("2+3*4") == "14" && calc("7/2") == "3.5" && calc("0.1+0.2") == "0.3" && calc("2^10") == "1024" && calc("(1+2)*-3") == "-9")
+  precondition([" 1+1", "2", "2+", "1/0", "010+1", "code", "alert(1)"].allSatisfy { calc($0) == nil })
   precondition(lockScreenSymbol() != nil, "SACLockScreenImmediate missing")
   print("ok")
   exit(0)
