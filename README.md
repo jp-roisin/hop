@@ -13,7 +13,7 @@ A tiny ⌘Space launcher for macOS. One Swift file, no Xcode project, themed wit
 - **Apps** – type a name, `code` finds Visual Studio Code
 - **Bookmarks** – keyword → URL, from `~/.config/hop/bookmarks.json`
 - **System Settings** – `display`, `sound`, `wifi`, …
-- **Commands** – `lock`, `sleep`, `restart`, `shutdown`, `logout`, `empty trash`
+- **Commands** – `lock`, `sleep`, `restart`, `shutdown`, `logout`, `empty trash`, `theme`
 - **Files** – start with a space: ` resume`
 - **Math** – `(12+3)*4^2` shows the result, `⏎` copies it
 

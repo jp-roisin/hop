@@ -138,6 +138,7 @@ let commands: [Entry] = [
   Entry(keyword: "restart", item: Item(title: "Restart", subtitle: "Restart the Mac", icon: { symbol("arrow.clockwise") }, open: { systemEvents("restart") })),
   Entry(keyword: "shutdown", item: Item(title: "Shut Down", subtitle: "Power off the Mac", icon: { symbol("power") }, open: { systemEvents("shut down") })),
   Entry(keyword: "emptytrash", item: Item(title: "Empty Trash", subtitle: "Empty the bin", icon: { symbol("trash") }, open: { run("/usr/bin/osascript", "-e", "tell application \"Finder\" to empty trash") })),
+  Entry(keyword: "theme", item: Item(title: "Toggle Theme", subtitle: "Switch between dark and light mode", icon: { symbol("circle.lefthalf.filled") }, open: { systemEvents("tell appearance preferences to set dark mode to not dark mode") })),
   Entry(keyword: "logout", item: Item(title: "Log Out", subtitle: "Log out of this session", icon: { symbol("rectangle.portrait.and.arrow.right") }, open: { systemEvents("log out") })),
 ]
 
